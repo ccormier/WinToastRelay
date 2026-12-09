@@ -1,7 +1,7 @@
 param(
     [string]$Password = "WinToastRelay-store-upload",
     [int]$ValidYears = 2,
-    [string]$Subject = "CN=184C7048-0661-4259-8EE3-39EFE462DFBE",
+    [string]$Subject = "CN=ccormier.WinToastRelay",
     [string]$OutputName = "WinToastRelay-store-upload"
 )
 

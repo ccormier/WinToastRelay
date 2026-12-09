@@ -50,24 +50,42 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Create development certificate
+      - name: Prepare signing certificate
         shell: pwsh
+        env:
+          SIGNING_PFX_BASE64: ${{ secrets.SIGNING_PFX_BASE64 }}
+          SIGNING_PFX_PASSWORD: ${{ secrets.SIGNING_PFX_PASSWORD }}
         run: |
-          .\scripts\New-DevCertificate.ps1 -Password "WinToastRelay-CI" -OutputName "WinToastRelay-ci" -ValidYears 1
+          $pwdPath = (Get-Location).Path
+          New-Item -ItemType Directory -Force certs | Out-Null
+          if ($env:SIGNING_PFX_BASE64) {
+            [IO.File]::WriteAllBytes("$pwdPath\certs\signing.pfx", [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))
+            $password = $env:SIGNING_PFX_PASSWORD
+          } else {
+            Write-Host "::warning::SIGNING_PFX_BASE64 secret is not configured; generating an ephemeral development certificate instead."
+            .\scripts\New-DevCertificate.ps1 -Password "WinToastRelay-CI" -OutputName "signing" -ValidYears 10
+            $password = "WinToastRelay-CI"
+          }
+          $secure = ConvertTo-SecureString -String $password -Force -AsPlainText
+          $cert = Get-PfxCertificate -FilePath "$pwdPath\certs\signing.pfx" -Password $secure
+          Export-Certificate -Cert $cert -FilePath "$pwdPath\certs\WinToastRelay-fork.cer" | Out-Null
+          "SIGNING_PFX=$pwdPath\certs\signing.pfx" >> $env:GITHUB_ENV
+          "SIGNING_PFX_PASSWORD=$password" >> $env:GITHUB_ENV
+          "### Signing certificate`n`nSubject: $($cert.Subject)`nSHA-1 thumbprint: $($cert.Thumbprint)`nValid to: $($cert.NotAfter.ToString('yyyy-MM-dd'))" >> $env:GITHUB_STEP_SUMMARY
 
       - name: Publish MSIX bundle
         shell: pwsh
         run: |
           dotnet publish .\WinToastRelay.csproj -c Release -r win-x64 -p:Platform=x64 `
             -p:GenerateAppxPackageOnBuild=true -p:AppxBundle=Always -p:AppxBundlePlatforms=x64 `
-            -p:PackageCertificateKeyFile="$PWD\certs\WinToastRelay-ci.pfx" `
-            -p:PackageCertificatePassword="WinToastRelay-CI"
+            -p:PackageCertificateKeyFile="$env:SIGNING_PFX" `
+            -p:PackageCertificatePassword="$env:SIGNING_PFX_PASSWORD"
 
-      - name: Upload MSIX bundle and certificate
+      - name: Upload MSIX bundle and public certificate
         uses: actions/upload-artifact@v4
         with:
           name: WinToastRelay-msix-win-x64
           path: |
             AppPackages/**
-            certs/WinToastRelay-ci.cer
+            certs/WinToastRelay-fork.cer
           if-no-files-found: error
